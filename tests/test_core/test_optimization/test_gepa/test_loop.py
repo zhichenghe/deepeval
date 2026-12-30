@@ -1,3 +1,5 @@
+import random
+
 import pytest
 
 from tests.test_core.stubs import (
@@ -173,6 +175,68 @@ def test_draw_minibatch_clamps_to_available_data() -> None:
     d_feedback_small = list(range(3))
     batch_small = runner._draw_minibatch(d_feedback_small)
     assert len(batch_small) == 3
+
+
+def test_default_feedback_keeps_seeded_sampling_with_replacement() -> None:
+    runner = GEPA(minibatch_size=4, random_seed=0)
+    rng = random.Random(0)
+    data = list(range(5))
+    for _ in range(5):
+        assert runner._draw_minibatch(data) == [
+            rng.randrange(0, len(data)) for _ in range(4)
+        ]
+
+
+def test_balanced_feedback_replays_with_the_same_seed() -> None:
+    def draw():
+        runner = GEPA(
+            minibatch_size=4, balanced_minibatches=True, random_seed=29
+        )
+        return [runner._draw_minibatch(list(range(7))) for _ in range(6)]
+
+    assert draw() == draw()
+
+
+@pytest.mark.parametrize("n, size", [(1, 4), (7, 1), (7, 4), (8, 3), (5, 8)])
+def test_balanced_minibatches_cover_each_pass_without_repeats(n, size):
+    runner = GEPA(minibatch_size=size, balanced_minibatches=True, random_seed=0)
+    data = list(range(n))
+    stream = []
+    for _ in range(3 * n):
+        batch = runner._draw_minibatch(data)
+        assert len(batch) == len(set(batch)) == min(n, size)
+        stream.extend(batch)
+
+    for start in range(0, len(stream), n):
+        assert sorted(stream[start : start + n]) == data
+
+
+@pytest.mark.asyncio
+async def test_balanced_feedback_resets_between_sync_and_async_runs():
+    scorer = StubScoringAdapter()
+    runner = GEPA(
+        iterations=2,
+        minibatch_size=3,
+        pareto_size=1,
+        random_seed=0,
+        balanced_minibatches=True,
+        scorer=scorer,
+    )
+    runner._rewriter = _DummyRewriter()
+    prompt = Prompt(text_template="base")
+    runner.execute(prompt, list(range(6)))
+    batches = [call[2] for call in scorer.feedback_calls]
+    seen = set(batches[0] + batches[1])
+    assert len(seen) == 5
+    assert seen.isdisjoint(scorer.pareto_calls[0][1])
+
+    # The first run left four pending indices. None can leak into a new split.
+    await runner.a_execute(prompt, [10, 11, 12])
+    expected = {10, 11, 12} - set(scorer.a_pareto_calls[0][1])
+    assert len(scorer.a_feedback_calls) == 2
+    for _, _, batch in scorer.a_feedback_calls:
+        assert len(batch) == 2
+        assert set(batch) == expected
 
 
 def test_should_accept_child_respects_jitter() -> None:

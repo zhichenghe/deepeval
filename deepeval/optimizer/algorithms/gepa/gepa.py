@@ -71,6 +71,9 @@ class GEPA(BaseAlgorithm):
         Total number of GEPA loop iterations (mutation attempts). Default is 5.
     minibatch_size : int
         Number of examples drawn from D_feedback per iteration. Default is 8.
+    balanced_minibatches : bool
+        Visit every feedback index once per shuffled pass, without repeating
+        an index inside a minibatch. Defaults to sampling with replacement.
     pareto_size : int
         Size of the Pareto validation subset D_pareto. Default is 3.
     patience : int
@@ -97,6 +100,7 @@ class GEPA(BaseAlgorithm):
         reflection_model: Optional[DeepEvalBaseLLM] = "gpt-4o-mini",
         mutation_model: Optional[DeepEvalBaseLLM] = "gpt-4o",
         scorer: Optional[BaseScorer] = None,
+        balanced_minibatches: bool = False,
     ) -> None:
         if iterations < 1:
             raise ValueError("iterations must be >= 1")
@@ -107,6 +111,7 @@ class GEPA(BaseAlgorithm):
 
         self.iterations = iterations
         self.minibatch_size = minibatch_size
+        self.balanced_minibatches = balanced_minibatches
         self.pareto_size = pareto_size
         self.patience = patience
         self.tie_breaker = tie_breaker
@@ -510,6 +515,7 @@ class GEPA(BaseAlgorithm):
         ] = {}
         self.pareto_score_table: ScoreTable = {}
         self._iteration_log: List[IterationLogEntry] = []
+        self._remaining_feedback_indices: List[int] = []
         self._current_iteration: int = 0
 
     def _ensure_scorer(self) -> None:
@@ -615,6 +621,24 @@ class GEPA(BaseAlgorithm):
             return []
 
         size = min(self.minibatch_size, n_feedback)
+
+        if self.balanced_minibatches:
+            remaining = self._remaining_feedback_indices
+            indices = remaining[-size:]
+            del remaining[-size:]
+            if len(indices) < size:
+                # Finish the current pass. The next pass must start with
+                # indices outside this tail to keep the whole batch distinct.
+                tail = set(indices)
+                eligible = [i for i in range(n_feedback) if i not in tail]
+                prefix = self.random_state.sample(eligible, size - len(indices))
+                indices.extend(prefix)
+
+                # Only the prefix has been consumed from the new pass.
+                used = set(prefix)
+                remaining.extend(i for i in range(n_feedback) if i not in used)
+                self.random_state.shuffle(remaining)
+            return [d_feedback[i] for i in indices]
 
         return [
             d_feedback[self.random_state.randrange(0, n_feedback)]
