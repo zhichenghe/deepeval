@@ -7,6 +7,7 @@ from tests.test_core.stubs import (
 )
 from deepeval.errors import DeepEvalError
 from deepeval.optimizer.algorithms import GEPA
+from deepeval.optimizer.utils import lower_tail_mean
 from deepeval.optimizer.types import (
     AcceptedIteration,
     OptimizationReport,
@@ -329,6 +330,41 @@ async def test_a_accept_child_updates_state_and_returns_accepted_iteration() -> 
 #####################################
 # Aggregation / tie-breaker / loop  #
 #####################################
+
+
+def test_lower_tail_mean_weights_the_boundary_without_mutating_scores():
+    scores = [1.0, 0.0, 0.75]
+    assert lower_tail_mean(0.5)(scores) == pytest.approx(0.25)
+    assert lower_tail_mean(0.01)(scores) == 0.0
+    assert lower_tail_mean(1.0)(scores) == pytest.approx(1.75 / 3)
+    assert lower_tail_mean(0.5)([]) == 0.0
+    assert scores == [1.0, 0.0, 0.75]
+
+
+@pytest.mark.parametrize("fraction", [0, -1, 1.1, float("nan")])
+def test_lower_tail_mean_rejects_invalid_fraction(fraction):
+    with pytest.raises(ValueError, match="fraction"):
+        lower_tail_mean(fraction)
+
+
+def test_best_by_aggregate_can_prioritize_low_scoring_instances():
+    runner = GEPA()
+    root = PromptConfiguration.new(
+        prompts={GEPA.SINGLE_MODULE_ID: Prompt(text_template="root")}
+    )
+    child = PromptConfiguration.new(
+        prompts={GEPA.SINGLE_MODULE_ID: Prompt(text_template="child")},
+        parent=root.id,
+    )
+    runner._add_prompt_configuration(root)
+    runner._add_prompt_configuration(child)
+    runner.pareto_score_table = {
+        root.id: [1.0, 1.0, 0.0],
+        child.id: [0.6, 0.6, 0.6],
+    }
+    assert runner._best_by_aggregate().id == root.id
+    runner.aggregate_instances = lower_tail_mean(0.5)
+    assert runner._best_by_aggregate().id == child.id
 
 
 def test_best_by_aggregate_prefers_child_and_emits_tie_status() -> None:

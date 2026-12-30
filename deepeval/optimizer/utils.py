@@ -1,5 +1,6 @@
 from __future__ import annotations
 import json
+import math
 import re
 import inspect
 import random
@@ -405,6 +406,31 @@ def validate_int_in_range(
 
 class Aggregator(Protocol):
     def __call__(self, scores: Sequence[float]) -> float: ...
+
+
+def lower_tail_mean(fraction: float) -> Aggregator:
+    """Return the empirical mean over the lowest fraction of instance scores.
+
+    Give the boundary score fractional weight instead of rounding the sample
+    count. A fraction of 1 recovers the arithmetic mean.
+    """
+    if not 0 < fraction <= 1:
+        raise ValueError("fraction must be in (0, 1]")
+
+    def aggregate(scores: Sequence[float]) -> float:
+        if not scores or fraction == 1:
+            return mean_of_all(scores)
+        mass = fraction * len(scores)
+        if mass <= 1:
+            return min(scores)
+        ordered = sorted(scores)
+        whole = int(mass)
+        total = math.fsum(ordered[:whole])
+        if mass > whole:
+            total += (mass - whole) * ordered[whole]
+        return total / mass
+
+    return aggregate
 
 
 def mean_of_all(scores: Sequence[float]) -> float:

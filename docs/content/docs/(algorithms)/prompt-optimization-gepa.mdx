@@ -262,6 +262,17 @@ If rejected by the Pareto gate, GEPA increments a consecutive-rejection counter 
 
 ### Step 5: Final Selection
 
+To prioritize performance on the lowest-scoring validation instances, pass
+`aggregate_instances=lower_tail_mean(0.5)` to `GEPA` after importing
+`lower_tail_mean` from `deepeval.optimizer.utils`. The default remains the mean
+over all instances. For scores of 0, 0.75 and 1, the lowest half includes the
+first score and half of the second. Its mean is 0.25. A fraction of 1 uses all
+scores, while a fraction at or below one instance's share uses the minimum.
+
+This changes aggregate ranking, leaving Pareto dominance and the minibatch
+acceptance gate unchanged. A small tail can overemphasize noisy examples.
+With binary scores, many candidates may tie if the tail contains only failures.
+
 After all iterations complete, GEPA selects the **final optimized prompt** from the candidate pool:
 
 1. **Aggregate scores**: Each prompt's scores across all `D_pareto` goldens are aggregated (mean by default)
