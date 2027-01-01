@@ -209,10 +209,22 @@ class COPRO(BaseAlgorithm):
                 score, feedback = self._evaluate_candidate(config, minibatch)
                 batch_results.append((c, config, score, feedback))
 
+            # Candidate zero in the first batch is the original prompt.
+            original = batch_results[0][1] if d == 0 else None
             batch_results.sort(key=lambda x: x[2], reverse=True)
             best_batch_c, best_batch_config, best_batch_score, _ = (
                 batch_results[0]
             )
+
+            if original is not None and original is not best_batch_config:
+                self._update_step(
+                    "Validating the original prompt on all goldens..."
+                )
+                original_scores = self.scorer.score_pareto(original, goldens)
+                self.pareto_score_table[original.id] = original_scores
+                self.parents_by_id[original.id] = None
+                global_best_id = original.id
+                global_best_score = sum(original_scores) / len(original_scores)
 
             for c, _, score, feedback in batch_results[: self.breadth]:
                 history_log.append((c, score, feedback))
@@ -252,6 +264,7 @@ class COPRO(BaseAlgorithm):
                             after=avg_full_score,
                         )
                     )
+                    best_batch_config.parent = global_best_id
                     self.parents_by_id[best_batch_config.id] = global_best_id
                 else:
                     self.parents_by_id.setdefault(best_batch_config.id, None)
@@ -333,10 +346,24 @@ class COPRO(BaseAlgorithm):
                 score, feedback = res
                 batch_results.append((c, conf, score, feedback))
 
+            # Candidate zero in the first batch is the original prompt.
+            original = batch_results[0][1] if d == 0 else None
             batch_results.sort(key=lambda x: x[2], reverse=True)
             best_batch_c, best_batch_config, best_batch_score, _ = (
                 batch_results[0]
             )
+
+            if original is not None and original is not best_batch_config:
+                self._update_step(
+                    "Validating the original prompt on all goldens..."
+                )
+                original_scores = await self.scorer.a_score_pareto(
+                    original, goldens
+                )
+                self.pareto_score_table[original.id] = original_scores
+                self.parents_by_id[original.id] = None
+                global_best_id = original.id
+                global_best_score = sum(original_scores) / len(original_scores)
 
             for c, _, score, feedback in batch_results[: self.breadth]:
                 history_log.append((c, score, feedback))
@@ -378,6 +405,7 @@ class COPRO(BaseAlgorithm):
                             after=avg_full_score,
                         )
                     )
+                    best_batch_config.parent = global_best_id
                     self.parents_by_id[best_batch_config.id] = global_best_id
                 else:
                     self.parents_by_id.setdefault(best_batch_config.id, None)

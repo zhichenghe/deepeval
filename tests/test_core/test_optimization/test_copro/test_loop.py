@@ -77,7 +77,7 @@ def test_copro_execute_smoke(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(report, OptimizationReport)
     assert report.optimization_id
     assert report.best_id in runner.prompt_configurations_by_id
-    scorer.score_pareto.assert_called()
+    scorer.score_pareto.assert_called_once()
     proposer.propose_bootstrap.assert_called_once()
 
 
@@ -113,8 +113,71 @@ async def test_copro_a_execute_smoke(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(report, OptimizationReport)
     assert report.optimization_id
     assert report.best_id in runner.prompt_configurations_by_id
-    scorer.a_score_pareto.assert_awaited()
+    scorer.a_score_pareto.assert_awaited_once()
     proposer.a_propose_bootstrap.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.parametrize(
+    "rewrite_scores, expected",
+    [
+        ([1.0, 0.0, 0.0], "original"),
+        ([1.0, 1.0, 0.0], "original"),
+        ([1.0, 1.0, 1.0], "rewrite"),
+    ],
+)
+async def test_copro_compares_first_winner_to_original_on_all_goldens(
+    monkeypatch, use_async, rewrite_scores, expected
+):
+    goldens = _goldens()
+    original = Prompt(text_template="original")
+    rewrite = Prompt(text_template="rewrite")
+    runner = COPRO(depth=1, breadth=1, minibatch_size=1)
+    monkeypatch.setattr(runner, "_init_components", lambda: None)
+    runner.proposer = MagicMock()
+    runner.scorer = MagicMock()
+
+    # The rewrite wins the first example but can lose on the full set.
+    scores = {"original": [0.0, 1.0, 1.0], "rewrite": rewrite_scores}
+    monkeypatch.setattr(runner, "_sample_minibatch", lambda items: items[:1])
+
+    def evaluate(config, batch):
+        assert batch == goldens[:1]
+        name = config.prompts[COPRO.SINGLE_MODULE_ID].text_template
+        return scores[name][0], ""
+
+    def validate(config, batch):
+        assert batch == goldens
+        return scores[config.prompts[COPRO.SINGLE_MODULE_ID].text_template]
+
+    if use_async:
+        runner.proposer.a_propose_bootstrap = AsyncMock(return_value=[rewrite])
+        runner._a_evaluate_candidate = AsyncMock(side_effect=evaluate)
+        runner.scorer.a_score_pareto = AsyncMock(side_effect=validate)
+        best, report = await runner.a_execute(original, goldens)
+        validations = runner.scorer.a_score_pareto.await_count
+    else:
+        runner.proposer.propose_bootstrap.return_value = [rewrite]
+        runner._evaluate_candidate = evaluate
+        runner.scorer.score_pareto.side_effect = validate
+        best, report = runner.execute(original, goldens)
+        validations = runner.scorer.score_pareto.call_count
+
+    assert best.text_template == expected
+    assert report.pareto_scores[report.best_id] == scores[expected]
+    assert len(report.pareto_scores) == validations == 2
+    if expected == "rewrite":
+        (accepted,) = report.accepted_iterations
+        assert accepted.child == report.best_id
+        assert report.parents[accepted.child] == accepted.parent
+        assert (
+            report.prompt_configurations[accepted.child].parent
+            == accepted.parent
+        )
+        assert report.pareto_scores[accepted.parent] == scores["original"]
+    else:
+        assert report.accepted_iterations == []
 
 
 def test_copro_generate_summary_table_renders_iteration_log() -> None:

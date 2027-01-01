@@ -148,7 +148,7 @@ Before the coordinate ascent loop begins, COPRO generates an initial set of `bre
 
 **Pass 2 — Candidate Generation:** For each guideline, the proposer makes a separate LLM call to produce the actual rewritten prompt. These calls run **concurrently in the async path**, making the bootstrap phase significantly faster than sequential generation.
 
-The **original prompt is always inserted as candidate 0** before evaluation begins. This guarantees a baseline that the optimizer can always fall back to, and ensures that the first depth step has a fair reference point.
+The **original prompt is always inserted as candidate 0** before evaluation begins. If a rewrite wins the first minibatch, COPRO also validates the original prompt on all goldens. This costs one extra validation pass and keeps the original available as a fallback. If the original wins the minibatch, COPRO validates it only once.
 
 :::tip
 The two-pass guideline approach ensures that candidates are **genuinely diverse** rather than superficially different. By first committing to a high-level strategy (the guideline) before writing the prompt, the LLM is less likely to produce variations that differ only in wording. Duplicate and near-duplicate candidates (≥90% similarity) are automatically filtered out.
@@ -205,7 +205,7 @@ The proposer sees this ranked history and generates guidelines that **explicitly
 
 ### Step 3: Final Selection
 
-After all `depth` steps, COPRO performs a **final sweep** over the full validation archive. It picks the configuration with the highest average full-dataset score across all committed depth-step winners. This is the `_extract_optimized_set` step — it ensures that even if a later depth step produced a worse result than an earlier one (possible with minibatch noise), the globally best validated prompt is always returned.
+After all `depth` steps, COPRO performs a **final sweep** over the full validation archive. It picks the configuration with the highest average full-dataset score among the original prompt and all depth-step winners. A tie with the original keeps the original. This is the `_extract_optimized_set` step — it ensures that even if a later depth step produced a worse result than an earlier one (possible with minibatch noise), the globally best validated prompt is always returned.
 
 **Example: Coordinate ascent progression over 4 depth steps**
 
